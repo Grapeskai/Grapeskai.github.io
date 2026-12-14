@@ -1,0 +1,1910 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><base href="https://129024609-atari-embeds.googleusercontent.com/embeds/b7d7fb95bf528d1f5c39aace1dd829b8/inner-frame-minified.html?jsh=m%3B%2F_%2Fscs%2Fabc-static%2F_%2Fjs%2Fk%3Dgapi.lb.zh_TW.0qa8tG1-GyQ.O%2Fd%3D1%2Frs%3DAHpOoo-zvzwTYQxuXzm2OjnRSdq08uvwUQ%2Fm%3D__features__" target="_blank">
+      <script>
+        (function() {
+          if (window.__atariInitRender) {
+            window.__atariInitRender(false);
+            return;
+          }
+          var isLiquid = false;
+          var guardsInstalled = false;
+          var LOCAL_DOWNLOAD_URL_RE = /^(?:blob|data):/i;
+          var PROTOCOL_RELATIVE_RE = /^[\/\\]{2}/;
+          var FORBIDDEN_TAG_RE = /^(?:iframe|frame|object|embed)$/i;
+          var XLINK_NS = 'http://www.w3.org/1999/xlink';
+          var origPreventDefault = Event.prototype.preventDefault;
+          var origStopPropagation = Event.prototype.stopPropagation;
+          var origStopImmediatePropagation =
+              Event.prototype.stopImmediatePropagation;
+          var origAddEventListener = EventTarget.prototype.addEventListener;
+          var origRemoveEventListener =
+              EventTarget.prototype.removeEventListener;
+          var origWindowStop = window.stop ? window.stop.bind(window) : null;
+          var origElementRemove = Element.prototype.remove;
+          var origGetAttribute = Element.prototype.getAttribute;
+          var origGetAttributeNS = Element.prototype.getAttributeNS;
+          var origHasAttribute = Element.prototype.hasAttribute;
+          var origHasAttributeNS = Element.prototype.hasAttributeNS;
+          var origSetAttribute = Element.prototype.setAttribute;
+          var origSetAttributeNS = Element.prototype.setAttributeNS;
+          var origSetAttributeNode = Element.prototype.setAttributeNode;
+          var origSetAttributeNodeNS = Element.prototype.setAttributeNodeNS;
+          var origRemoveAttribute = Element.prototype.removeAttribute;
+          var origRemoveAttributeNS = Element.prototype.removeAttributeNS;
+          var origComposedPath = Event.prototype.composedPath;
+          var origCreateElement = Document.prototype.createElement;
+          var origCreateElementNS = Document.prototype.createElementNS;
+          var validatingEvents =
+              typeof WeakSet !== 'undefined' ? new WeakSet() : null;
+          var activeDeferredListeners = null;
+          var inProgrammaticClick = 0;
+
+          function isLinkElement(el) {
+            var tag = el && el.tagName && el.tagName.toLowerCase();
+            return tag === 'a' || tag === 'area';
+          }
+
+          function hasLinkHref(link) {
+            return origHasAttribute.call(link, 'href') ||
+                origHasAttributeNS.call(link, XLINK_NS, 'href');
+          }
+
+          // Returns the href of an HTML or SVG link, which may only have the
+          // legacy xlink:href attribute.
+          function getLinkHref(link) {
+            return origGetAttribute.call(link, 'href') ||
+                origGetAttributeNS.call(link, XLINK_NS, 'href');
+          }
+
+          function removeLinkHref(link) {
+            origRemoveAttribute.call(link, 'href');
+            origRemoveAttributeNS.call(link, XLINK_NS, 'href');
+          }
+
+          // Returns whether the link downloads a file that the app created,
+          // which doesn't send data to other sites.
+          function isLocalDownloadLink(link, href) {
+            return origHasAttribute.call(link, 'download') &&
+                LOCAL_DOWNLOAD_URL_RE.test(href);
+          }
+
+          function isRefreshValue(val) {
+            return String(val || '').trim().toLowerCase() === 'refresh';
+          }
+
+          function purgeMetaRefresh(root) {
+            if (!root || !root.querySelectorAll) return;
+            var metas = root.querySelectorAll('meta[http-equiv]');
+            for (var i = 0; i < metas.length; i++) {
+              if (isRefreshValue(
+                  origGetAttribute.call(metas[i], 'http-equiv'))) {
+                origElementRemove.call(metas[i]);
+              }
+            }
+            var frames = root.querySelectorAll('iframe, frame, object, embed');
+            for (var j = 0; j < frames.length; j++) {
+              origElementRemove.call(frames[j]);
+            }
+          }
+
+          function getParentOrHost(node) {
+            if (!node) return null;
+            if (node.parentElement) return node.parentElement;
+            var parent = node.parentNode;
+            return parent && parent.host ? parent.host : null;
+          }
+
+          function findLinkFromNode(startNode, requireHref) {
+            var el = startNode;
+            while (el && el !== document) {
+              if (isLinkElement(el) && (!requireHref || hasLinkHref(el))) {
+                return el;
+              }
+              el = getParentOrHost(el);
+            }
+            return null;
+          }
+
+          function findLinkFromEvent(e) {
+            if (origComposedPath) {
+              try {
+                var path = origComposedPath.call(e);
+                for (var i = 0; i < path.length; i++) {
+                  var node = path[i];
+                  if (isLinkElement(node) && hasLinkHref(node)) {
+                    return node;
+                  }
+                }
+              } catch (err) {}
+            }
+            return findLinkFromNode(e.target, true);
+          }
+
+          // Keeps the app from opening popups, navigating its frame, and
+          // adding meta refresh tags. document.open() keeps the window, its
+          // prototypes, and the document, so these are installed once per
+          // frame rather than on every render.
+          function installNavigationGuards() {
+            try {
+              Object.defineProperty(window, 'open', {
+                value: function() {
+                  return null;
+                },
+                writable: false,
+                configurable: false
+              });
+            } catch (err) {
+              window.open = function() {
+                return null;
+              };
+            }
+            if (window.navigation && window.navigation.addEventListener) {
+              origAddEventListener.call(
+                  window.navigation, 'navigate', function(e) {
+                    if (!e.cancelable || e.destination.sameDocument) return;
+                    if (e.downloadRequest !== null &&
+                        LOCAL_DOWNLOAD_URL_RE.test(e.destination.url)) {
+                      return;
+                    }
+                    origPreventDefault.call(e);
+                  }, true);
+            }
+            var iframeWinDesc = typeof HTMLIFrameElement !== 'undefined' &&
+                Object.getOwnPropertyDescriptor(
+                    HTMLIFrameElement.prototype, 'contentWindow');
+            if (iframeWinDesc && iframeWinDesc.get) {
+              Object.defineProperty(
+                  HTMLIFrameElement.prototype, 'contentWindow', {
+                    get: function() {
+                      return null;
+                    },
+                    configurable: false,
+                    enumerable: true
+                  });
+            }
+            var iframeDocDesc = typeof HTMLIFrameElement !== 'undefined' &&
+                Object.getOwnPropertyDescriptor(
+                    HTMLIFrameElement.prototype, 'contentDocument');
+            if (iframeDocDesc && iframeDocDesc.get) {
+              Object.defineProperty(
+                  HTMLIFrameElement.prototype, 'contentDocument', {
+                    get: function() {
+                      return null;
+                    },
+                    configurable: false,
+                    enumerable: true
+                  });
+            }
+            Document.prototype.createElement = function(tagName, options) {
+              if (FORBIDDEN_TAG_RE.test(String(tagName || ''))) {
+                return origCreateElement.call(this, 'div', options);
+              }
+              return origCreateElement.apply(this, arguments);
+            };
+            if (origCreateElementNS) {
+              Document.prototype.createElementNS = function(ns, qName, opts) {
+                var local = String(qName || '').split(':').pop();
+                if (FORBIDDEN_TAG_RE.test(local)) {
+                  return origCreateElement.call(this, 'div');
+                }
+                return origCreateElementNS.apply(this, arguments);
+              };
+            }
+            var origClick = HTMLElement.prototype.click;
+            HTMLElement.prototype.click = function() {
+              var link = findLinkFromNode(this, true);
+              if (link) {
+                var clickHref = (getLinkHref(link) || '').trim();
+                if (!clickHref.startsWith('#') &&
+                    !isLocalDownloadLink(link, clickHref)) {
+                  return;
+                }
+              }
+              inProgrammaticClick++;
+              try {
+                return origClick.apply(this, arguments);
+              } finally {
+                inProgrammaticClick--;
+              }
+            };
+            function isMetaRefreshAttr(el, name, value) {
+              return el && el.tagName &&
+                  el.tagName.toLowerCase() === 'meta' &&
+                  String(name || '').trim().toLowerCase() === 'http-equiv' &&
+                  isRefreshValue(value);
+            }
+            function validateIfActiveLink(el) {
+              if (!activeDeferredListeners || !isLinkElement(el) ||
+                  !hasLinkHref(el)) {
+                return;
+              }
+              var curHref = (getLinkHref(el) || '').trim();
+              if (!curHref.startsWith('#')) {
+                handleLiquidExternalLink(
+                    activeDeferredListeners.event, el, curHref,
+                    activeDeferredListeners.programmatic);
+              }
+            }
+            Element.prototype.setAttribute = function(name, value) {
+              if (isMetaRefreshAttr(this, name, value)) {
+                origElementRemove.call(this);
+                return;
+              }
+              var res = origSetAttribute.apply(this, arguments);
+              if (String(name || '').toLowerCase() === 'href') {
+                validateIfActiveLink(this);
+              }
+              return res;
+            };
+            if (origSetAttributeNS) {
+              Element.prototype.setAttributeNS = function(ns, name, value) {
+                var local = String(name || '');
+                if (local.includes(':')) local = local.split(':').pop();
+                if (isMetaRefreshAttr(this, local, value)) {
+                  origElementRemove.call(this);
+                  return;
+                }
+                var res = origSetAttributeNS.apply(this, arguments);
+                if (local.toLowerCase() === 'href') {
+                  validateIfActiveLink(this);
+                }
+                return res;
+              };
+            }
+            if (origSetAttributeNode) {
+              Element.prototype.setAttributeNode = function(attr) {
+                if (attr && isMetaRefreshAttr(this, attr.name, attr.value)) {
+                  origElementRemove.call(this);
+                  return null;
+                }
+                var res = origSetAttributeNode.apply(this, arguments);
+                if (attr && String(attr.name || '').toLowerCase() === 'href') {
+                  validateIfActiveLink(this);
+                }
+                return res;
+              };
+            }
+            if (origSetAttributeNodeNS) {
+              Element.prototype.setAttributeNodeNS = function(attr) {
+                var name = attr && (attr.localName || attr.name);
+                if (attr && isMetaRefreshAttr(this, name, attr.value)) {
+                  origElementRemove.call(this);
+                  return null;
+                }
+                var res = origSetAttributeNodeNS.apply(this, arguments);
+                if (String(name || '').toLowerCase() === 'href') {
+                  validateIfActiveLink(this);
+                }
+                return res;
+              };
+            }
+            function wrapHrefSetter(ctor) {
+              if (!ctor || !ctor.prototype) return;
+              var hrefDesc = Object.getOwnPropertyDescriptor(
+                  ctor.prototype, 'href');
+              if (hrefDesc && hrefDesc.set) {
+                Object.defineProperty(ctor.prototype, 'href', {
+                  get: hrefDesc.get,
+                  set: function(value) {
+                    hrefDesc.set.call(this, value);
+                    validateIfActiveLink(this);
+                  },
+                  configurable: true,
+                  enumerable: true
+                });
+              }
+            }
+            if (typeof HTMLAnchorElement !== 'undefined') {
+              wrapHrefSetter(HTMLAnchorElement);
+            }
+            if (typeof HTMLAreaElement !== 'undefined') {
+              wrapHrefSetter(HTMLAreaElement);
+            }
+            if (typeof HTMLMetaElement !== 'undefined') {
+              var desc = Object.getOwnPropertyDescriptor(
+                  HTMLMetaElement.prototype, 'httpEquiv');
+              if (desc && desc.set) {
+                Object.defineProperty(HTMLMetaElement.prototype, 'httpEquiv', {
+                  get: desc.get,
+                  set: function(value) {
+                    if (isRefreshValue(value)) {
+                      origElementRemove.call(this);
+                      return;
+                    }
+                    desc.set.call(this, value);
+                  },
+                  configurable: true,
+                  enumerable: true
+                });
+              }
+            }
+            Event.prototype.stopPropagation = function() {
+              if (validatingEvents && validatingEvents.has(this)) {
+                return;
+              }
+              return origStopPropagation.apply(this, arguments);
+            };
+            Event.prototype.stopImmediatePropagation = function() {
+              if (validatingEvents && validatingEvents.has(this)) {
+                return;
+              }
+              return origStopImmediatePropagation.apply(this, arguments);
+            };
+            var cancelBubbleDesc = Object.getOwnPropertyDescriptor(
+                Event.prototype, 'cancelBubble');
+            if (cancelBubbleDesc && cancelBubbleDesc.set) {
+              Object.defineProperty(Event.prototype, 'cancelBubble', {
+                get: cancelBubbleDesc.get,
+                set: function(val) {
+                  if (val && validatingEvents && validatingEvents.has(this)) {
+                    return;
+                  }
+                  cancelBubbleDesc.set.call(this, val);
+                },
+                configurable: true,
+                enumerable: true
+              });
+            }
+            function wrapAddEventListener(origFn) {
+              return function(type, listener, options) {
+                var res = origFn.apply(this, arguments);
+                if (activeDeferredListeners &&
+                    type === activeDeferredListeners.type) {
+                  origRemoveEventListener.call(
+                      window, activeDeferredListeners.type,
+                      activeDeferredListeners.fn, false);
+                  origAddEventListener.call(
+                      window, activeDeferredListeners.type,
+                      activeDeferredListeners.fn, false);
+                }
+                return res;
+              };
+            }
+            var origWinAdd = window.addEventListener || origAddEventListener;
+            EventTarget.prototype.addEventListener =
+                wrapAddEventListener(origAddEventListener);
+            if (typeof Window !== 'undefined' && Window.prototype) {
+              try {
+                Window.prototype.addEventListener =
+                    wrapAddEventListener(origWinAdd);
+              } catch (err) {}
+            }
+            try {
+              window.addEventListener = wrapAddEventListener(origWinAdd);
+            } catch (err) {}
+            function observeMutations(target) {
+              if (!target || typeof MutationObserver === 'undefined') return;
+              new MutationObserver(function(mutations) {
+                if (activeDeferredListeners) {
+                  for (var i = 0; i < mutations.length; i++) {
+                    var m = mutations[i];
+                    if (m.type === 'attributes' &&
+                        isLinkElement(m.target) &&
+                        hasLinkHref(m.target)) {
+                      var mHref = (getLinkHref(m.target) || '').trim();
+                      if (!mHref.startsWith('#')) {
+                        handleLiquidExternalLink(
+                            activeDeferredListeners.event, m.target, mHref,
+                            activeDeferredListeners.programmatic);
+                      }
+                    }
+                  }
+                }
+                purgeMetaRefresh(target);
+              }).observe(target, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['http-equiv', 'href']
+              });
+            }
+            observeMutations(document);
+            if (Element.prototype.attachShadow) {
+              var origAttachShadow = Element.prototype.attachShadow;
+              Element.prototype.attachShadow = function() {
+                var sr = origAttachShadow.apply(this, arguments);
+                observeMutations(sr);
+                return sr;
+              };
+            }
+          }
+
+          // Returns the URL of an absolute or protocol-relative href, or null.
+          function parseAbsoluteUrl(href) {
+            var candidate =
+                PROTOCOL_RELATIVE_RE.test(href) ? 'https:' + href : href;
+            try {
+              return new URL(candidate);
+            } catch (err) {
+              return null;
+            }
+          }
+
+          // Opens the link in a new tab through the Google redirector, which
+          // warns users before they leave for another site.
+          function routeThroughRedirector(link, url) {
+            var redirectUrl = url.href;
+            if (url.origin !== 'https://www.google.com' ||
+                url.pathname !== '/url' ||
+                !url.searchParams.has('q')) {
+              redirectUrl = 'https://www.google.com/url?q=' +
+                  encodeURIComponent(url.href);
+            }
+            origSetAttribute.call(link, 'href', redirectUrl);
+            origRemoveAttributeNS.call(link, XLINK_NS, 'href');
+            origSetAttribute.call(link, 'target', '_blank');
+            origSetAttribute.call(link, 'rel', 'noopener noreferrer');
+          }
+
+          // Lets Liquid App links open web pages only through the redirector,
+          // and blocks links with other protocols, such as javascript:.
+          // Context menu events rewrite or remove the link attribute so that
+          // "Open link in new tab" also goes through the redirector or is
+          // disabled.
+          function handleLiquidExternalLink(e, link, href, programmatic) {
+            if (isLocalDownloadLink(link, href)) return;
+            if (programmatic || inProgrammaticClick > 0) {
+              removeLinkHref(link);
+              origPreventDefault.call(e);
+              origStopPropagation.call(e);
+              return;
+            }
+            var url = parseAbsoluteUrl(href);
+            var protocol = url ? url.protocol : '';
+            if (protocol === 'http:' || protocol === 'https:') {
+              routeThroughRedirector(link, url);
+            } else if (protocol !== 'mailto:' && protocol !== 'tel:') {
+              if (e.type === 'contextmenu') {
+                removeLinkHref(link);
+              } else {
+                origPreventDefault.call(e);
+                origStopPropagation.call(e);
+              }
+            }
+          }
+
+          function validateLiquidLinkAfterBubble(e, anchor, programmatic) {
+            if (validatingEvents) {
+              validatingEvents.add(e);
+            }
+            var state = {
+              type: e.type,
+              fn: onBubble,
+              event: e,
+              programmatic: programmatic
+            };
+            activeDeferredListeners = state;
+            function checkTarget(ev) {
+              var targetLink = anchor || findLinkFromEvent(ev);
+              if (!targetLink || !hasLinkHref(targetLink)) return;
+              var latestHref = (getLinkHref(targetLink) || '').trim();
+              if (!latestHref.startsWith('#')) {
+                handleLiquidExternalLink(
+                    ev, targetLink, latestHref, programmatic);
+              }
+            }
+            Promise.resolve().then(function() {
+              checkTarget(e);
+              if (activeDeferredListeners === state) {
+                activeDeferredListeners = null;
+              }
+            });
+            function onBubble(ev) {
+              origRemoveEventListener.call(window, ev.type, onBubble, false);
+              checkTarget(ev);
+            }
+            origAddEventListener.call(window, e.type, onBubble, false);
+          }
+
+          function handleLinkClick(e) {
+            var programmatic = inProgrammaticClick > 0;
+            // Find the nearest ancestor link (handles nested icons, spans,
+            // svgs, and shadow DOM).
+            var anchor = findLinkFromEvent(e);
+            if (!anchor) {
+              if (isLiquid) {
+                validateLiquidLinkAfterBubble(e, null, programmatic);
+              }
+              return;
+            }
+
+            if (isLiquid) {
+              validateLiquidLinkAfterBubble(e, anchor, programmatic);
+            }
+            var href = (getLinkHref(anchor) || '').trim();
+            if (!href.startsWith('#')) {
+              if (isLiquid) {
+                handleLiquidExternalLink(e, anchor, href, programmatic);
+              }
+              return;
+            }
+            if (e.type === 'contextmenu') return;
+
+            // Prevent default <base target="_blank"> navigation to a new blank tab.
+            origPreventDefault.call(e);
+            if (!isLiquid) {
+              origStopPropagation.call(e);
+            }
+
+            // Handle empty anchor or top anchor.
+            if (href === '#' || href === '#top') {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              return;
+            }
+
+            // Resolve target element by id, falling back to legacy name attribute.
+            var targetId = href.slice(1);
+            try {
+              targetId = decodeURIComponent(targetId);
+            } catch (err) {}
+
+            var targetEl = document.getElementById(targetId);
+            if (!targetEl) {
+              try {
+                var escaped = window.CSS && CSS.escape ? CSS.escape(targetId) : targetId.replace(/["\\]/g, '\\$&');
+                targetEl = document.querySelector('[name="' + escaped + '"]');
+              } catch (err) {}
+            }
+
+            // Smoothly scroll to the target within the embed and update URL hash history.
+            if (targetEl) {
+              targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              if (window.history && window.history.pushState) {
+                window.history.pushState(null, '', href);
+              }
+            }
+          }
+
+          function initRender(nextIsLiquid) {
+            isLiquid = isLiquid || !!nextIsLiquid;
+            if (isLiquid) {
+              if (!guardsInstalled) {
+                guardsInstalled = true;
+                installNavigationGuards();
+              } else {
+                try {
+                  window.addEventListener =
+                      EventTarget.prototype.addEventListener;
+                } catch (err) {}
+              }
+              // document.open() removes the window's listeners, so this is
+              // added on every render.
+              origAddEventListener.call(window, 'beforeunload', function(e) {
+                origPreventDefault.call(e);
+                if (origWindowStop) {
+                  origWindowStop();
+                }
+              }, true);
+              purgeMetaRefresh(document);
+            }
+            // Listen during capturing phase to preempt <base target="_blank">.
+            origAddEventListener.call(
+                document, 'click', handleLinkClick, true);
+            if (isLiquid) {
+              origAddEventListener.call(
+                  document, 'auxclick', handleLinkClick, true);
+              origAddEventListener.call(
+                  document, 'contextmenu', handleLinkClick, true);
+            }
+          }
+
+          try {
+            Object.defineProperty(window, '__atariInitRender', {
+              value: initRender,
+              writable: false,
+              configurable: false
+            });
+          } catch (err) {
+            window.__atariInitRender = initRender;
+          }
+          initRender(false);
+        })();
+      </script>
+    
+
+
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>♥ For Kary — 專屬約會邀請 ♥</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+  <link href="https://fonts.googleapis.com/css2?family=DotGothic16&amp;family=Noto+Sans+TC:wght@500;700;900&amp;family=Press+Start+2P&amp;family=VT323&amp;display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --pink-cherry: #ff9ebb;
+      --pink-rose: #e63963;
+      --pink-deep: #d62857;
+      --cream-white: #fffdf9;
+      --burgundy-border: #8b1e3f;
+      --shadow-hard: 4px 4px 0px #8b1e3f;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-touch-callout: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    input, textarea {
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    button {
+      touch-action: manipulation;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      min-height: 100vh;
+      min-height: 100dvh;
+      font-family: 'DotGothic16', 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
+      color: var(--burgundy-border);
+      background: linear-gradient(180deg, #ff9ebb 0%, #ffb5ce 55%, #ffc4d6 100%);
+      overflow-x: hidden;
+      position: relative;
+    }
+
+    body {
+      padding-top: max(1rem, env(safe-area-inset-top));
+      padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+      padding-left: max(1rem, env(safe-area-inset-left));
+      padding-right: max(1rem, env(safe-area-inset-right));
+    }
+
+    /* 背景棋盤格紋理 */
+    .pixel-checker-overlay {
+      position: fixed;
+      inset: 0;
+      background-image: 
+        linear-gradient(45deg, rgba(255, 255, 255, 0.1) 25%, transparent 25%),
+        linear-gradient(-45deg, rgba(255, 255, 255, 0.1) 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.1) 75%),
+        linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.1) 75%);
+      background-size: 24px 24px;
+      background-position: 0 0, 0 12px, 12px -12px, -12px 0;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    /* 復古像素立體卡片 */
+    .pixel-card {
+      background-color: var(--cream-white);
+      border: 4px solid var(--burgundy-border);
+      box-shadow: 
+        inset -4px -4px 0px #ffd6e3,
+        inset 4px 4px 0px #ffffff,
+        6px 6px 0px var(--burgundy-border);
+      position: relative;
+    }
+
+    /* 角色專屬雙層粉紅像素相框 */
+    .pixel-avatar-frame {
+      background: #fffdf9;
+      border: 4px solid var(--burgundy-border);
+      box-shadow: 
+        inset 0 0 0 4px #ff9ebb,
+        inset 0 0 0 8px #e63963,
+        6px 6px 0px var(--burgundy-border);
+      position: relative;
+    }
+
+    /* 亮面斜角洋紅主按鈕 */
+    .btn-pixel-yes {
+      background: linear-gradient(180deg, #ff5c8a 0%, #e63963 45%, #d62857 100%);
+      color: #ffffff;
+      border: 4px solid var(--burgundy-border);
+      box-shadow: 
+        inset -4px -4px 0px #a31840,
+        inset 4px 4px 0px #ff9ebb,
+        5px 5px 0px var(--burgundy-border);
+      text-shadow: 2px 2px 0px #8b1e3f;
+      transition: transform 0.14s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.1s;
+      cursor: pointer;
+    }
+
+    .btn-pixel-yes:hover:not(:disabled) {
+      filter: brightness(1.06);
+    }
+
+    .btn-pixel-yes:active:not(:disabled) {
+      transform: translate(3px, 3px);
+      box-shadow: 
+        inset -2px -2px 0px #a31840,
+        inset 2px 2px 0px #ff9ebb,
+        2px 2px 0px var(--burgundy-border);
+    }
+
+    /* 奶油白按鈕與活動選項卡片 */
+    .btn-pixel-cream {
+      background-color: var(--cream-white);
+      color: var(--pink-deep);
+      border: 3px solid var(--burgundy-border);
+      box-shadow: var(--shadow-hard);
+      transition: all 0.12s ease;
+      cursor: pointer;
+    }
+
+    .btn-pixel-cream:active {
+      transform: translate(2px, 2px);
+      box-shadow: 2px 2px 0px var(--burgundy-border);
+    }
+
+    .btn-pixel-cream.selected {
+      background: linear-gradient(180deg, #ff6b97 0%, #e63963 100%);
+      color: #ffffff;
+      border-color: var(--burgundy-border);
+      box-shadow: 
+        inset -3px -3px 0px #a31840,
+        inset 3px 3px 0px #ffabc4,
+        4px 4px 0px var(--burgundy-border);
+      text-shadow: 1.5px 1.5px 0px #8b1e3f;
+    }
+
+    /* 鎖定灰色按鈕 */
+    .btn-pixel-locked {
+      background-color: #e2d8dc;
+      color: #8a7980;
+      border: 3px solid #6e5a62;
+      box-shadow: 4px 4px 0px #6e5a62;
+      cursor: not-allowed;
+    }
+
+    .font-pixel-en {
+      font-family: 'Press Start 2P', 'VT323', monospace;
+    }
+
+    .pixel-title-stroke {
+      color: #d62857;
+      text-shadow: 
+        -2px -2px 0 #fffdf9,  
+         2px -2px 0 #fffdf9,
+        -2px  2px 0 #fffdf9,
+         2px  2px 0 #fffdf9,
+         0px  3px 0 #fffdf9,
+         3px  5px 0 rgba(139, 30, 63, 0.35);
+    }
+
+    @keyframes pixelPopIn {
+      0% { opacity: 0; transform: scale(0.92) translateY(10px); }
+      100% { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    .stage-enter {
+      animation: pixelPopIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    @keyframes floatBob {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-6px); }
+    }
+    .animate-bob {
+      animation: floatBob 2.4s ease-in-out infinite;
+    }
+
+    @keyframes floatUpHeart {
+      0% { transform: translateY(105vh) scale(0.75); opacity: 0; }
+      15% { opacity: 0.85; }
+      85% { opacity: 0.85; }
+      100% { transform: translateY(-10vh) scale(1.1); opacity: 0; }
+    }
+    .bg-heart-particle {
+      position: fixed;
+      pointer-events: none;
+      z-index: 2;
+      animation: floatUpHeart linear infinite;
+    }
+
+    /* iOS Safari 專屬日期選擇器優化 */
+    input[type="date"] {
+      -webkit-appearance: none;
+      appearance: none;
+      display: block;
+      width: 100%;
+      min-height: 52px;
+      font-family: 'Press Start 2P', 'DotGothic16', sans-serif;
+      font-size: 16px;
+      color: #d62857;
+      background-color: #fffdf9;
+      border: 4px solid #8b1e3f;
+      border-radius: 12px;
+      box-shadow: 5px 5px 0px #8b1e3f;
+      text-align: center;
+      outline: none;
+    }
+
+    input[type="date"]::-webkit-date-and-time-value {
+      text-align: center;
+      margin: 0 auto;
+    }
+
+    @keyframes cursorBlink {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0; }
+    }
+    .typing-cursor::after {
+      content: '▋';
+      color: #e63963;
+      margin-left: 2px;
+      animation: cursorBlink 0.75s infinite;
+    }
+
+    #confetti-canvas {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 60;
+    }
+  </style>
+<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.pointer-events-none{pointer-events:none}.fixed{position:fixed}.relative{position:relative}.inset-0{inset:0px}.bottom-0{bottom:0px}.left-0{left:0px}.left-1\/2{left:50%}.left-3{left:0.75rem}.right-0{right:0px}.right-3{right:0.75rem}.z-10{z-index:10}.z-20{z-index:20}.z-30{z-index:30}.z-40{z-index:40}.z-50{z-index:50}.z-\[2\]{z-index:2}.mx-auto{margin-left:auto;margin-right:auto}.my-3{margin-top:0.75rem;margin-bottom:0.75rem}.my-auto{margin-top:auto;margin-bottom:auto}.-mt-1{margin-top:-0.25rem}.mb-0\.5{margin-bottom:0.125rem}.mb-1{margin-bottom:0.25rem}.mb-1\.5{margin-bottom:0.375rem}.mb-2{margin-bottom:0.5rem}.mb-3{margin-bottom:0.75rem}.mb-3\.5{margin-bottom:0.875rem}.mb-4{margin-bottom:1rem}.mb-5{margin-bottom:1.25rem}.mb-6{margin-bottom:1.5rem}.mt-4{margin-top:1rem}.mt-6{margin-top:1.5rem}.block{display:block}.inline-block{display:inline-block}.flex{display:flex}.grid{display:grid}.h-24{height:6rem}.h-32{height:8rem}.h-36{height:9rem}.h-7{height:1.75rem}.h-9{height:2.25rem}.h-full{height:100%}.max-h-\[88dvh\]{max-height:88dvh}.min-h-\[165px\]{min-height:165px}.min-h-\[245px\]{min-height:245px}.w-24{width:6rem}.w-32{width:8rem}.w-36{width:9rem}.w-7{width:1.75rem}.w-9{width:2.25rem}.w-full{width:100%}.max-w-full{max-width:100%}.max-w-md{max-width:28rem}.max-w-xs{max-width:20rem}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.-translate-x-1\/2{--tw-translate-x:-50%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}@keyframes bounce{0%, 100%{transform:translateY(-25%);animation-timing-function:cubic-bezier(0.8,0,1,1)}50%{transform:none;animation-timing-function:cubic-bezier(0,0,0.2,1)}}.animate-bounce{animation:bounce 1s infinite}.cursor-pointer{cursor:pointer}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-end{align-items:flex-end}.items-center{align-items:center}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-3{gap:0.75rem}.gap-5{gap:1.25rem}.space-y-2\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.625rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.625rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.overflow-hidden{overflow:hidden}.overflow-y-auto{overflow-y:auto}.whitespace-nowrap{white-space:nowrap}.whitespace-pre-line{white-space:pre-line}.break-words{overflow-wrap:break-word}.rounded{border-radius:0.25rem}.rounded-2xl{border-radius:1rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-xl{border-radius:0.75rem}.border{border-width:1px}.border-2{border-width:2px}.border-b-4{border-bottom-width:4px}.border-t{border-top-width:1px}.border-dashed{border-style:dashed}.border-\[\#8b1e3f\]{--tw-border-opacity:1;border-color:rgb(139 30 63 / var(--tw-border-opacity, 1))}.border-\[\#8b1e3f\]\/40{border-color:rgb(139 30 63 / 0.4)}.border-\[\#e63963\]{--tw-border-opacity:1;border-color:rgb(230 57 99 / var(--tw-border-opacity, 1))}.border-\[\#ff9ebb\]{--tw-border-opacity:1;border-color:rgb(255 158 187 / var(--tw-border-opacity, 1))}.border-\[\#ff9ebb\]\/60{border-color:rgb(255 158 187 / 0.6)}.border-\[\#fffdf9\]{--tw-border-opacity:1;border-color:rgb(255 253 249 / var(--tw-border-opacity, 1))}.bg-\[\#8b1e3f\]{--tw-bg-opacity:1;background-color:rgb(139 30 63 / var(--tw-bg-opacity, 1))}.bg-\[\#e63963\]{--tw-bg-opacity:1;background-color:rgb(230 57 99 / var(--tw-bg-opacity, 1))}.bg-\[\#ff9ebb\]{--tw-bg-opacity:1;background-color:rgb(255 158 187 / var(--tw-bg-opacity, 1))}.bg-\[\#ffe6ee\]{--tw-bg-opacity:1;background-color:rgb(255 230 238 / var(--tw-bg-opacity, 1))}.bg-\[\#fff0f5\]{--tw-bg-opacity:1;background-color:rgb(255 240 245 / var(--tw-bg-opacity, 1))}.bg-\[\#fff4f8\]{--tw-bg-opacity:1;background-color:rgb(255 244 248 / var(--tw-bg-opacity, 1))}.bg-\[\#fffdf9\]{--tw-bg-opacity:1;background-color:rgb(255 253 249 / var(--tw-bg-opacity, 1))}.bg-\[\#fffdf9\]\/75{background-color:rgb(255 253 249 / 0.75)}.bg-\[\#fffdf9\]\/95{background-color:rgb(255 253 249 / 0.95)}.bg-black\/55{background-color:rgb(0 0 0 / 0.55)}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.bg-white\/95{background-color:rgb(255 255 255 / 0.95)}.p-2{padding:0.5rem}.p-3{padding:0.75rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.px-1{padding-left:0.25rem;padding-right:0.25rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-3\.5{padding-left:0.875rem;padding-right:0.875rem}.px-4{padding-left:1rem;padding-right:1rem}.px-5{padding-left:1.25rem;padding-right:1.25rem}.px-8{padding-left:2rem;padding-right:2rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.py-3\.5{padding-top:0.875rem;padding-bottom:0.875rem}.py-4{padding-top:1rem;padding-bottom:1rem}.py-8{padding-top:2rem;padding-bottom:2rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.pb-3{padding-bottom:0.75rem}.pt-1{padding-top:0.25rem}.pt-3{padding-top:0.75rem}.text-left{text-align:left}.text-center{text-align:center}.text-right{text-align:right}.text-2xl{font-size:1.5rem;line-height:2rem}.text-\[10px\]{font-size:10px}.text-base{font-size:1rem;line-height:1.5rem}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.font-black{font-weight:900}.font-bold{font-weight:700}.leading-none{line-height:1}.leading-relaxed{line-height:1.625}.leading-snug{line-height:1.375}.tracking-tighter{letter-spacing:-0.05em}.tracking-wide{letter-spacing:0.025em}.tracking-wider{letter-spacing:0.05em}.text-\[\#8b1e3f\]{--tw-text-opacity:1;color:rgb(139 30 63 / var(--tw-text-opacity, 1))}.text-\[\#8b1e3f\]\/80{color:rgb(139 30 63 / 0.8)}.text-\[\#d62857\]{--tw-text-opacity:1;color:rgb(214 40 87 / var(--tw-text-opacity, 1))}.text-\[\#e63963\]{--tw-text-opacity:1;color:rgb(230 57 99 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.placeholder-\[\#d62857\]\/55::placeholder{color:rgb(214 40 87 / 0.55)}.opacity-30{opacity:0.3}.shadow-\[3px_3px_0px_\#8b1e3f\]{--tw-shadow:3px 3px 0px #8b1e3f;--tw-shadow-colored:3px 3px 0px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[4px_4px_0px_rgba\(0\2c 0\2c 0\2c 0\.25\)\]{--tw-shadow:4px 4px 0px rgba(0,0,0,0.25);--tw-shadow-colored:4px 4px 0px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-none{--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.drop-shadow-\[0_1\.5px_0_\#8b1e3f\]{--tw-drop-shadow:drop-shadow(0 1.5px 0 #8b1e3f);filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)}.drop-shadow-\[0_2px_0_\#8b1e3f\]{--tw-drop-shadow:drop-shadow(0 2px 0 #8b1e3f);filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-opacity{transition-property:opacity;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.hover\:opacity-95:hover{opacity:0.95}.focus\:bg-white:focus{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.focus\:outline-none:focus{outline:2px solid transparent;outline-offset:2px}.active\:bg-\[\#ffd6e3\]:active{--tw-bg-opacity:1;background-color:rgb(255 214 227 / var(--tw-bg-opacity, 1))}.active\:bg-white:active{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}@media (min-width: 640px){.sm\:h-36{height:9rem}.sm\:h-40{height:10rem}.sm\:h-48{height:12rem}.sm\:w-36{width:9rem}.sm\:w-40{width:10rem}.sm\:flex-row{flex-direction:row}.sm\:p-5{padding:1.25rem}.sm\:p-6{padding:1.5rem}.sm\:text-2xl{font-size:1.5rem;line-height:2rem}.sm\:text-3xl{font-size:1.875rem;line-height:2.25rem}.sm\:text-base{font-size:1rem;line-height:1.5rem}.sm\:text-lg{font-size:1.125rem;line-height:1.75rem}.sm\:text-sm{font-size:0.875rem;line-height:1.25rem}.sm\:text-xl{font-size:1.25rem;line-height:1.75rem}.sm\:text-xs{font-size:0.75rem;line-height:1rem}}@media (min-width: 768px){.md\:h-56{height:14rem}}</style></head>
+<body class="flex flex-col items-center justify-center">
+
+  <!-- 背景裝飾層 -->
+  <div class="pixel-checker-overlay"></div>
+  <div id="bg-particles" class="pointer-events-none"><div class="bg-heart-particle" style="left: 27.5792%; font-size: 21.5814px; color: rgba(255, 253, 249, 0.8); animation-duration: 11.1969s; animation-delay: -0.372519s;">♥</div><div class="bg-heart-particle" style="left: 66.5568%; font-size: 23.9327px; color: rgba(230, 57, 99, 0.42); animation-duration: 14.1654s; animation-delay: -2.64631s;">✦</div><div class="bg-heart-particle" style="left: 92.8687%; font-size: 19.5341px; color: rgba(255, 253, 249, 0.8); animation-duration: 12.7383s; animation-delay: -1.74777s;">♡</div><div class="bg-heart-particle" style="left: 76.5565%; font-size: 24.9324px; color: rgba(230, 57, 99, 0.42); animation-duration: 9.13595s; animation-delay: -3.15191s;">★</div><div class="bg-heart-particle" style="left: 48.8995%; font-size: 22.6038px; color: rgba(255, 253, 249, 0.8); animation-duration: 12.9605s; animation-delay: -0.305939s;">♥</div><div class="bg-heart-particle" style="left: 37.1777%; font-size: 17.9782px; color: rgba(230, 57, 99, 0.42); animation-duration: 13.6266s; animation-delay: -9.10835s;">✦</div><div class="bg-heart-particle" style="left: 10.9426%; font-size: 17.7054px; color: rgba(255, 253, 249, 0.8); animation-duration: 9.1511s; animation-delay: -2.86852s;">♡</div><div class="bg-heart-particle" style="left: 47.813%; font-size: 15.8342px; color: rgba(230, 57, 99, 0.42); animation-duration: 13.9907s; animation-delay: -9.50636s;">★</div><div class="bg-heart-particle" style="left: 46.4515%; font-size: 19.2679px; color: rgba(255, 253, 249, 0.8); animation-duration: 14.4965s; animation-delay: -1.90853s;">♥</div><div class="bg-heart-particle" style="left: 18.1094%; font-size: 19.0995px; color: rgba(230, 57, 99, 0.42); animation-duration: 14.269s; animation-delay: -2.60857s;">✦</div><div class="bg-heart-particle" style="left: 29.409%; font-size: 22.7995px; color: rgba(255, 253, 249, 0.8); animation-duration: 14.9004s; animation-delay: -2.54694s;">♡</div><div class="bg-heart-particle" style="left: 39.3187%; font-size: 13.9628px; color: rgba(230, 57, 99, 0.42); animation-duration: 7.08095s; animation-delay: -5.83583s;">★</div><div class="bg-heart-particle" style="left: 46.0982%; font-size: 19.3245px; color: rgba(255, 253, 249, 0.8); animation-duration: 12.3007s; animation-delay: -3.71144s;">♥</div><div class="bg-heart-particle" style="left: 4.55131%; font-size: 13.2148px; color: rgba(230, 57, 99, 0.42); animation-duration: 8.46885s; animation-delay: -6.69057s;">✦</div><div class="bg-heart-particle" style="left: 37.462%; font-size: 16.1189px; color: rgba(255, 253, 249, 0.8); animation-duration: 8.03676s; animation-delay: -8.39952s;">♡</div><div class="bg-heart-particle" style="left: 54.6878%; font-size: 24.3586px; color: rgba(230, 57, 99, 0.42); animation-duration: 12.5009s; animation-delay: -3.44s;">★</div></div>
+
+  <!-- 底部像素雲朵背景 -->
+  <div class="fixed bottom-0 left-0 right-0 pointer-events-none z-[2] overflow-hidden leading-none">
+    <svg viewBox="0 0 1200 220" preserveAspectRatio="none" class="w-full h-36 sm:h-48 md:h-56">
+      <path fill="#ffd6e5" opacity="0.85" d="M0,135 h50 v-20 h50 v-20 h80 v20 h60 v20 h90 v-30 h70 v-20 h100 v20 h60 v30 h80 v-25 h80 v-15 h90 v15 h60 v25 h100 v-20 h70 v20 h160 v85 H0 Z"></path>
+      <path fill="#fff3f8" opacity="0.96" d="M0,160 h45 v-18 h75 v-22 h95 v22 h65 v18 h110 v-26 h85 v-16 h115 v16 h75 v26 h95 v-22 h85 v-16 h105 v16 h65 v22 h95 v18 h90 v60 H0 Z"></path>
+      <path fill="#e63963" opacity="0.88" d="M0,204 h35 v-14 h25 v14 h20 v-24 h35 v24 h15 v-10 h20 v10 h40 v-28 h30 v10 h20 v18 h35 v-18 h25 v18 h50 v-26 h30 v26 h25 v-12 h25 v12 h45 v-22 h35 v22 h30 v-14 h20 v14 h55 v-30 h35 v30 h25 v-14 h30 v14 h45 v-20 h30 v20 h40 v-26 h35 v26 h30 v-12 h25 v12 h60 v-22 h40 v22 h40 v16 H0 Z"></path>
+    </svg>
+  </div>
+
+  <!-- 撒花特效 Canvas -->
+  <canvas id="confetti-canvas"></canvas>
+
+  <!-- 左上角音效切換按鈕（支援 iOS Safe Area） -->
+  <div class="fixed left-3 z-40" style="top: max(12px, env(safe-area-inset-top));">
+    <button id="sound-toggle-btn" type="button" class="px-3 py-1.5 rounded-lg bg-[#fffdf9]/95 active:bg-white text-[#8b1e3f] border-2 border-[#8b1e3f] shadow-[3px_3px_0px_#8b1e3f] text-xs sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer">
+      <span id="sound-icon">🔊</span>
+      <span id="sound-label">音效: 開</span>
+    </button>
+  </div>
+
+  <!-- 右下角極低調半透明設定小齒輪（匯出獨立檔案後會自動隱藏） -->
+  <button id="open-settings-btn" type="button" title="自訂內容與匯出" style="bottom: max(12px, env(safe-area-inset-bottom));" class="fixed right-3 z-40 w-9 h-9 rounded-full bg-[#fffdf9]/75 active:bg-white text-[#8b1e3f] border border-[#8b1e3f]/40 opacity-30 hover:opacity-95 transition-opacity flex items-center justify-center text-xs cursor-pointer">
+    ⚙️
+  </button>
+
+  <!-- Toast 提示訊息條 -->
+  <div id="toast-banner" style="display: none; top: max(56px, calc(env(safe-area-inset-top) + 44px));" class="fixed left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#8b1e3f] text-white border-2 border-[#fffdf9] shadow-[4px_4px_0px_rgba(0,0,0,0.25)] text-xs sm:text-sm font-bold whitespace-nowrap pointer-events-none">
+    已複製到剪貼簿！✨
+  </div>
+
+  <!-- ==================== 主舞台容器 ==================== -->
+  <main id="app-stage" class="relative z-10 w-full max-w-md mx-auto flex flex-col items-center justify-center my-auto py-8">
+
+    <!-- ==================== 階段 1：浪漫約會邀請 ==================== -->
+    <section id="step-1" class="stage-enter w-full flex flex-col items-center text-center">
+      <div id="cat-speech-bubble" class="mb-3 px-4 py-1.5 bg-[#fffdf9] border-3 border-[#8b1e3f] rounded-xl shadow-[3px_3px_0px_#8b1e3f] text-sm sm:text-base font-bold text-[#d62857]">
+        PLEASE 拜託嘛 ♡
+      </div>
+
+      <!-- 像素相框：水汪汪求情白貓（連點 3 下可喚出隱藏設定面板） -->
+      <div id="secret-cat-frame" class="pixel-avatar-frame w-36 h-36 sm:w-40 sm:h-40 rounded-xl p-2 flex flex-col items-center justify-center mb-5 animate-bob cursor-pointer">
+        <svg viewBox="0 0 120 112" class="w-full h-full pointer-events-none">
+          <path d="M22 26 L24 31 L29 33 L24 35 L22 40 L20 35 L15 33 L20 31 Z" fill="#ffd166"></path>
+          <path d="M98 22 L100 26 L104 28 L100 30 L98 34 L96 30 L92 28 L96 26 Z" fill="#ff70a6"></path>
+          <path d="M35 104 C35 80, 85 80, 85 104 Z" fill="#ffffff" stroke="#8b1e3f" stroke-width="3.5" stroke-linejoin="round"></path>
+          <path d="M32 50 L28 22 L52 36 Z" fill="#ffffff" stroke="#8b1e3f" stroke-width="3.5" stroke-linejoin="round"></path>
+          <path d="M35 45 L33 29 L46 37 Z" fill="#ffb3c6"></path>
+          <path d="M88 50 L92 22 L68 36 Z" fill="#ffffff" stroke="#8b1e3f" stroke-width="3.5" stroke-linejoin="round"></path>
+          <path d="M85 45 L87 29 L74 37 Z" fill="#ffb3c6"></path>
+          <ellipse cx="60" cy="60" rx="34" ry="26" fill="#ffffff" stroke="#8b1e3f" stroke-width="3.5"></ellipse>
+          <path d="M38 44 Q45 41 49 46" fill="none" stroke="#8b1e3f" stroke-width="2.5" stroke-linecap="round"></path>
+          <path d="M82 44 Q75 41 71 46" fill="none" stroke="#8b1e3f" stroke-width="2.5" stroke-linecap="round"></path>
+          <circle cx="45" cy="57" r="7.5" fill="#4a152b"></circle>
+          <circle cx="43" cy="54.5" r="3" fill="#ffffff"></circle>
+          <circle cx="48" cy="59" r="1.5" fill="#ffffff"></circle>
+          <circle cx="75" cy="57" r="7.5" fill="#4a152b"></circle>
+          <circle cx="73" cy="54.5" r="3" fill="#ffffff"></circle>
+          <circle cx="78" cy="59" r="1.5" fill="#ffffff"></circle>
+          <g opacity="0.65">
+            <ellipse cx="37" cy="64" rx="3" ry="2" fill="#7ce8ff"></ellipse>
+            <ellipse cx="83" cy="64" rx="3" ry="2" fill="#7ce8ff"></ellipse>
+          </g>
+          <ellipse cx="34" cy="65" rx="5" ry="3" fill="#ff8fab" opacity="0.85"></ellipse>
+          <ellipse cx="86" cy="65" rx="5" ry="3" fill="#ff8fab" opacity="0.85"></ellipse>
+          <path d="M55 65 Q57.5 62 60 65 Q62.5 62 65 65" fill="none" stroke="#8b1e3f" stroke-width="2.5" stroke-linecap="round"></path>
+          <ellipse cx="48" cy="85" rx="6.5" ry="9.5" fill="#ffffff" stroke="#8b1e3f" stroke-width="3"></ellipse>
+          <ellipse cx="72" cy="85" rx="6.5" ry="9.5" fill="#ffffff" stroke="#8b1e3f" stroke-width="3"></ellipse>
+        </svg>
+        <div class="text-[10px] font-pixel-en font-bold text-[#d62857] tracking-tighter -mt-1 pointer-events-none">
+          ♥ PLEASE ♥
+        </div>
+      </div>
+
+      <h1 id="invite-name-title" class="font-pixel-en text-2xl sm:text-3xl font-bold tracking-wider pixel-title-stroke mb-2 break-words max-w-full px-2">Kary,</h1>
+      <p class="text-lg sm:text-xl font-black text-white drop-shadow-[0_2px_0_#8b1e3f] mb-6">
+        你願意跟我約會嗎？
+      </p>
+
+      <!-- YES 與 逃跑 NO 按鈕舞台 -->
+      <div id="proposal-arena" class="relative w-full min-h-[165px] flex items-center justify-center gap-5 px-4">
+        <button id="yes-btn" type="button" class="btn-pixel-yes rounded-xl px-8 py-4 text-xl sm:text-2xl font-pixel-en font-bold tracking-wider z-20 flex items-center gap-2">
+          <span>YES</span>
+          <span class="text-xl">✨</span>
+        </button>
+
+        <button id="no-btn" type="button" class="btn-pixel-cream rounded-lg px-5 py-2.5 text-base sm:text-lg font-bold z-30">
+          No
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== 階段 2：挑選約會日期 ==================== -->
+    <section id="step-2" style="display: none;" class="w-full flex flex-col items-center text-center">
+      <div class="pixel-avatar-frame w-36 h-36 sm:w-40 sm:h-40 rounded-xl p-2 flex items-center justify-center mb-5 animate-bob">
+        <svg viewBox="0 0 120 120" class="w-full h-full">
+          <path d="M24 30 C24 25, 31 25, 31 30 C31 25, 38 25, 38 30 C38 36, 31 41, 31 41 C31 41, 24 36, 24 30 Z" fill="#e63963"></path>
+          <path d="M84 24 C84 20, 89 20, 89 24 C89 20, 94 20, 94 24 C94 29, 89 33, 89 33 C89 33, 84 29, 84 24 Z" fill="#ff75a0"></path>
+          <ellipse cx="60" cy="85" rx="20" ry="18" fill="#dfd5ce" stroke="#8b1e3f" stroke-width="3.5"></ellipse>
+          <path d="M78 88 Q94 82 90 72" fill="none" stroke="#8b1e3f" stroke-width="4" stroke-linecap="round"></path>
+          <path d="M35 49 L32 23 L54 37 Z" fill="#dfd5ce" stroke="#8b1e3f" stroke-width="3.5" stroke-linejoin="round"></path>
+          <path d="M38 45 L36 30 L49 38 Z" fill="#ffb3c6"></path>
+          <path d="M85 49 L88 23 L66 37 Z" fill="#dfd5ce" stroke="#8b1e3f" stroke-width="3.5" stroke-linejoin="round"></path>
+          <path d="M82 45 L84 30 L71 38 Z" fill="#ffb3c6"></path>
+          <ellipse cx="60" cy="58" rx="31" ry="24" fill="#dfd5ce" stroke="#8b1e3f" stroke-width="3.5"></ellipse>
+          <path d="M40 55 Q46 47 52 55" fill="none" stroke="#8b1e3f" stroke-width="3" stroke-linecap="round"></path>
+          <path d="M68 55 Q74 47 80 55" fill="none" stroke="#8b1e3f" stroke-width="3" stroke-linecap="round"></path>
+          <ellipse cx="37" cy="62" rx="5" ry="3" fill="#ff75a0" opacity="0.85"></ellipse>
+          <ellipse cx="83" cy="62" rx="5" ry="3" fill="#ff75a0" opacity="0.85"></ellipse>
+          <path d="M54 62 Q60 72 66 62 Z" fill="#ff5c8a" stroke="#8b1e3f" stroke-width="2.5" stroke-linejoin="round"></path>
+          <ellipse cx="36" cy="74" rx="7" ry="6" transform="rotate(-30 36 74)" fill="#dfd5ce" stroke="#8b1e3f" stroke-width="3"></ellipse>
+          <ellipse cx="84" cy="74" rx="7" ry="6" transform="rotate(30 84 74)" fill="#dfd5ce" stroke="#8b1e3f" stroke-width="3"></ellipse>
+        </svg>
+      </div>
+
+      <h2 class="text-2xl sm:text-3xl font-black pixel-title-stroke mb-1.5">
+        挑一天吧
+      </h2>
+      <p class="text-sm sm:text-base font-bold text-white drop-shadow-[0_2px_0_#8b1e3f] mb-5">
+        選一天，來實現我們的小小計畫。
+      </p>
+
+      <div class="w-full max-w-xs mb-3">
+        <input type="date" id="date-picker" class="px-4 py-3 cursor-pointer">
+      </div>
+
+      <!-- 快捷日期按鈕 -->
+      <div class="flex flex-wrap items-center justify-center gap-2 mb-6">
+        <button id="quick-weekend-btn" type="button" class="btn-pixel-cream px-3 py-1.5 rounded-lg text-xs font-bold">
+          今個週末 ✨
+        </button>
+        <button id="quick-xmas-btn" type="button" class="btn-pixel-cream px-3 py-1.5 rounded-lg text-xs font-bold">
+          聖誕節 12/25 🎄
+        </button>
+        <button id="quick-valentine-btn" type="button" class="btn-pixel-cream px-3 py-1.5 rounded-lg text-xs font-bold">
+          情人節 2/14 💝
+        </button>
+      </div>
+
+      <button id="confirm-date-btn" type="button" class="btn-pixel-yes rounded-xl px-8 py-3 text-lg sm:text-xl font-black">
+        繼續 ▶
+      </button>
+    </section>
+
+    <!-- ==================== 階段 3：選擇約會活動 ==================== -->
+    <section id="step-3" style="display: none;" class="w-full flex flex-col items-center text-center">
+      <div class="pixel-avatar-frame w-32 h-32 sm:w-36 sm:h-36 rounded-xl p-2 flex items-center justify-center mb-4 animate-bob">
+        <svg viewBox="0 0 120 120" class="w-full h-full">
+          <circle cx="35" cy="34" r="12" fill="#c68b59" stroke="#8b1e3f" stroke-width="3.5"></circle>
+          <circle cx="35" cy="34" r="6" fill="#e6b89c"></circle>
+          <circle cx="85" cy="34" r="12" fill="#c68b59" stroke="#8b1e3f" stroke-width="3.5"></circle>
+          <circle cx="85" cy="34" r="6" fill="#e6b89c"></circle>
+          <path d="M38 105 C38 78, 82 78, 82 105 Z" fill="#c68b59" stroke="#8b1e3f" stroke-width="3.5"></path>
+          <ellipse cx="60" cy="56" rx="30" ry="25" fill="#c68b59" stroke="#8b1e3f" stroke-width="3.5"></ellipse>
+          <ellipse cx="60" cy="63" rx="11" ry="8" fill="#f7e1d7"></ellipse>
+          <ellipse cx="60" cy="60" rx="4" ry="2.5" fill="#4a152b"></ellipse>
+          <path d="M56 65 Q60 68 64 65" fill="none" stroke="#4a152b" stroke-width="2.2" stroke-linecap="round"></path>
+          <circle cx="46" cy="52" r="4" fill="#4a152b"></circle>
+          <circle cx="45" cy="50.8" r="1.5" fill="#fff"></circle>
+          <circle cx="74" cy="52" r="4" fill="#4a152b"></circle>
+          <circle cx="73" cy="50.8" r="1.5" fill="#fff"></circle>
+          <ellipse cx="38" cy="59" rx="4.5" ry="2.5" fill="#ff75a0" opacity="0.85"></ellipse>
+          <ellipse cx="82" cy="59" rx="4.5" ry="2.5" fill="#ff75a0" opacity="0.85"></ellipse>
+          <circle cx="49" cy="79" r="7" fill="#c68b59" stroke="#8b1e3f" stroke-width="3"></circle>
+          <circle cx="71" cy="79" r="7" fill="#c68b59" stroke="#8b1e3f" stroke-width="3"></circle>
+        </svg>
+      </div>
+
+      <h2 class="text-2xl sm:text-3xl font-black pixel-title-stroke mb-1">
+        你想做什麼呢？
+      </h2>
+      <p class="text-xs sm:text-sm font-bold text-white drop-shadow-[0_1.5px_0_#8b1e3f] mb-4">
+        （可複選，亦可以自己填想去邊喔！）
+      </p>
+
+      <!-- 2x3 活動網格 -->
+      <div id="activities-grid" class="grid grid-cols-2 gap-3 w-full mb-3.5 px-1"><button type="button" class="btn-pixel-cream rounded-xl py-3.5 px-3 text-sm sm:text-base font-black flex items-center justify-center text-center leading-snug ">🕯️ 燭光晚餐</button><button type="button" class="btn-pixel-cream rounded-xl py-3.5 px-3 text-sm sm:text-base font-black flex items-center justify-center text-center leading-snug ">🎬 電影之夜</button><button type="button" class="btn-pixel-cream rounded-xl py-3.5 px-3 text-sm sm:text-base font-black flex items-center justify-center text-center leading-snug ">☕ 咖啡散步</button><button type="button" class="btn-pixel-cream rounded-xl py-3.5 px-3 text-sm sm:text-base font-black flex items-center justify-center text-center leading-snug ">🧺 野餐</button><button type="button" class="btn-pixel-cream rounded-xl py-3.5 px-3 text-sm sm:text-base font-black flex items-center justify-center text-center leading-snug ">🛼 滾軸溜冰</button><button type="button" class="btn-pixel-cream rounded-xl py-3.5 px-3 text-sm sm:text-base font-black flex items-center justify-center text-center leading-snug ">🎁 給我驚喜</button></div>
+
+      <!-- 自訂補充輸入框 -->
+      <div class="w-full px-1 mb-5">
+        <input type="text" id="custom-activity-input" placeholder="✨ 或者自己填想去邊 / 想食咩..." class="w-full px-3.5 py-2.5 rounded-xl bg-[#fffdf9] border-3 border-[#8b1e3f] shadow-[3px_3px_0px_#8b1e3f] text-base font-bold text-[#8b1e3f] placeholder-[#d62857]/55 focus:outline-none focus:bg-white">
+      </div>
+
+      <button id="confirm-activity-btn" type="button" disabled="" class="btn-pixel-locked rounded-xl px-8 py-3 text-base sm:text-lg font-black transition-all">就是這個 🔒</button>
+    </section>
+
+    <!-- ==================== 階段 4：復古記事本視窗「💌 情書.txt」 ==================== -->
+    <section id="step-4" style="display: none;" class="w-full flex flex-col items-center">
+      <div class="pixel-card w-full rounded-xl overflow-hidden mb-6">
+        <!-- 視窗標題列 -->
+        <div class="bg-[#e63963] border-b-4 border-[#8b1e3f] px-3.5 py-2.5 flex items-center justify-between text-white">
+          <div class="flex items-center gap-2 font-bold text-sm sm:text-base tracking-wide">
+            <span>💌</span>
+            <span>情書.txt</span>
+          </div>
+          <button id="letter-close-x-btn" type="button" title="顯示全文 / 收下情書" class="w-7 h-7 bg-[#ff9ebb] active:bg-[#ffd6e3] text-[#8b1e3f] border-2 border-[#8b1e3f] rounded flex items-center justify-center text-xs font-black leading-none cursor-pointer">
+            X
+          </button>
+        </div>
+
+        <!-- 情書紙張內容區 -->
+        <div id="letter-paper-box" class="p-5 sm:p-6 bg-[#fffdf9] cursor-pointer">
+          <div class="border-2 border-[#ff9ebb] rounded-lg p-4 sm:p-5 bg-white/95 min-h-[245px] flex flex-col justify-between relative">
+            <p id="love-letter-display" class="text-left text-base sm:text-lg leading-relaxed font-bold text-[#8b1e3f] whitespace-pre-line typing-cursor"></p>
+
+            <div class="mt-6 pt-3 flex items-end justify-between">
+              <span id="letter-down-arrow" class="text-[#e63963] text-xl animate-bounce cursor-pointer" title="繼續">▼</span>
+              <div class="text-right">
+                <span class="inline-block text-xs text-[#e63963] font-bold mb-0.5">Forever yours ♥</span>
+                <div id="letter-sender-display" class="font-pixel-en text-xs sm:text-sm font-bold text-[#d62857]">— Grapes ❤️</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <button id="accept-letter-btn" type="button" class="btn-pixel-yes rounded-xl px-8 py-3.5 text-lg sm:text-xl font-black">
+        收下情書 💌
+      </button>
+    </section>
+
+    <!-- ==================== 階段 5：專屬約會通行證 ==================== -->
+    <section id="step-5" style="display: none;" class="w-full flex flex-col items-center text-center">
+      <div class="pixel-card w-full rounded-2xl p-5 sm:p-6 mb-5 relative overflow-hidden">
+        <div class="inline-block px-3 py-1 rounded-full bg-[#ffe6ee] border-2 border-[#e63963] text-[10px] sm:text-xs font-pixel-en font-bold tracking-wider text-[#d62857] mb-3">
+          ★ 專屬約會通行證 ★
+        </div>
+
+        <div class="w-24 h-24 mx-auto mb-2 animate-bob">
+          <svg viewBox="0 0 120 120" class="w-full h-full">
+            <path d="M60 105 C60 105, 22 78, 22 52 C22 38, 34 30, 45 30 C52 30, 57 34, 60 39 C63 34, 68 30, 75 30 C86 30, 98 38, 98 52 C98 78, 60 105, 60 105 Z" fill="#e63963" stroke="#8b1e3f" stroke-width="3.5"></path>
+            <path d="M33 46 C33 40, 39 37, 43 37" fill="none" stroke="#ffc2d6" stroke-width="3" stroke-linecap="round"></path>
+            <path d="M40 44 L38 25 L54 35 Z" fill="#ffffff" stroke="#8b1e3f" stroke-width="3" stroke-linejoin="round"></path>
+            <path d="M80 44 L82 25 L66 35 Z" fill="#ffffff" stroke="#8b1e3f" stroke-width="3" stroke-linejoin="round"></path>
+            <ellipse cx="60" cy="48" rx="22" ry="16" fill="#ffffff" stroke="#8b1e3f" stroke-width="3"></ellipse>
+            <path d="M47 46 Q51 41 55 46" fill="none" stroke="#8b1e3f" stroke-width="2.5" stroke-linecap="round"></path>
+            <path d="M65 46 Q69 41 73 46" fill="none" stroke="#8b1e3f" stroke-width="2.5" stroke-linecap="round"></path>
+            <ellipse cx="44" cy="51" rx="3.5" ry="2" fill="#ff8fab"></ellipse>
+            <ellipse cx="76" cy="51" rx="3.5" ry="2" fill="#ff8fab"></ellipse>
+            <path d="M57 51 Q60 55 63 51" fill="none" stroke="#8b1e3f" stroke-width="2.2" stroke-linecap="round"></path>
+          </svg>
+        </div>
+
+        <h2 id="summary-couple-heading" class="text-lg sm:text-xl font-black text-[#d62857] mb-1">
+          Kary ❤️ Grapes
+        </h2>
+        <p class="text-xs sm:text-sm font-bold text-[#8b1e3f]/80 mb-3">
+          已鎖定・不准反悔 ✨
+        </p>
+
+        <div class="border-t-3 border-dashed border-[#ff9ebb] my-3"></div>
+
+        <div class="space-y-3 text-left bg-[#fff4f8] border-2 border-[#ff9ebb] rounded-xl p-4 text-sm sm:text-base">
+          <div class="flex justify-between items-center gap-2">
+            <span class="font-bold text-[#8b1e3f]/80 shrink-0">📅 約定日期</span>
+            <span id="summary-date" class="font-black text-[#8b1e3f] text-right">2026年12月25日 (週五)</span>
+          </div>
+          <div>
+            <span class="font-bold text-[#8b1e3f]/80 block mb-1.5">✨ 專屬行程</span>
+            <div id="summary-activities" class="flex flex-wrap gap-1.5"></div>
+          </div>
+          <div class="flex justify-between items-center gap-2 pt-1 border-t border-[#ff9ebb]/60">
+            <span class="font-bold text-[#8b1e3f]/80 shrink-0">🔒 狀態</span>
+            <span class="font-black text-[#e63963] text-right">已鎖定・不准反悔 ✨</span>
+          </div>
+        </div>
+
+        <div class="mt-4 text-xs font-bold text-[#d62857]">
+          截圖或撳下方按鈕傳回覆畀對方兌換約會 ♥
+        </div>
+      </div>
+
+      <div class="w-full flex flex-col sm:flex-row gap-3">
+        <button id="copy-reply-btn" type="button" class="btn-pixel-yes flex-1 rounded-xl px-5 py-3 text-sm sm:text-base font-black">
+          📋 一鍵複製約會回覆
+        </button>
+        <button id="replay-btn" type="button" class="btn-pixel-cream rounded-xl px-5 py-3 text-sm sm:text-base font-black">
+          🔄 再玩一次
+        </button>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ==================== 自訂內容與獨立檔案匯出面板 (預設隱藏) ==================== -->
+  <div id="settings-modal" style="display: flex;" class="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+    <div class="pixel-card w-full max-w-md rounded-2xl p-5 sm:p-6 my-auto max-h-[88dvh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b-3 border-[#ff9ebb] pb-3 mb-4">
+        <h3 class="text-lg sm:text-xl font-black text-[#d62857] flex items-center gap-2">
+          <span>⚙️</span>
+          <span>自訂內容與匯出分享</span>
+        </h3>
+        <button id="close-settings-btn" type="button" class="text-[#8b1e3f] font-black text-lg px-2 cursor-pointer">✕</button>
+      </div>
+
+      <div class="space-y-4 text-left text-sm">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-[#8b1e3f] mb-1">對方名字 (Recipient)</label>
+            <input type="text" id="cfg-recipient" class="w-full px-3 py-2 rounded-lg border-2 border-[#8b1e3f] bg-white font-bold text-base text-[#8b1e3f] focus:outline-none">
+          </div>
+          <div>
+            <label class="block font-bold text-[#8b1e3f] mb-1">你的署名 (Sender)</label>
+            <input type="text" id="cfg-sender" class="w-full px-3 py-2 rounded-lg border-2 border-[#8b1e3f] bg-white font-bold text-base text-[#8b1e3f] focus:outline-none">
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-bold text-[#8b1e3f] mb-1">預設約會日期</label>
+          <input type="date" id="cfg-date" class="px-3 py-2 rounded-lg border-2 border-[#8b1e3f] bg-white font-bold text-base text-[#8b1e3f] focus:outline-none shadow-none">
+        </div>
+
+        <div>
+          <label class="block font-bold text-[#8b1e3f] mb-1.5">約會活動選項（共 6 項）</label>
+          <div id="cfg-activities-inputs" class="grid grid-cols-2 gap-2"><input type="text" data-idx="0" class="cfg-act-field w-full px-2.5 py-1.5 rounded-lg border-2 border-[#8b1e3f] bg-white font-bold text-base text-[#8b1e3f] focus:outline-none"><input type="text" data-idx="1" class="cfg-act-field w-full px-2.5 py-1.5 rounded-lg border-2 border-[#8b1e3f] bg-white font-bold text-base text-[#8b1e3f] focus:outline-none"><input type="text" data-idx="2" class="cfg-act-field w-full px-2.5 py-1.5 rounded-lg border-2 border-[#8b1e3f] bg-white font-bold text-base text-[#8b1e3f] focus:outline-none"><input type="text" data-idx="3" class="cfg-act-field w-full px-2.5 py-1.5 rounded-lg border-2 border-[#8b1e3f] bg-white font-bold text-base text-[#8b1e3f] focus:outline-none"><input type="text" data-idx="4" class="cfg-act-field w-full px-2.5 py-1.5 rounded-lg border-2 border-[#8b1e3f] bg-white font-bold text-base text-[#8b1e3f] focus:outline-none"><input type="text" data-idx="5" class="cfg-act-field w-full px-2.5 py-1.5 rounded-lg border-2 border-[#8b1e3f] bg-white font-bold text-base text-[#8b1e3f] focus:outline-none"></div>
+        </div>
+
+        <div>
+          <label class="block font-bold text-[#8b1e3f] mb-1">情書內容</label>
+          <textarea id="cfg-letter" rows="5" class="w-full px-3 py-2 rounded-lg border-2 border-[#8b1e3f] bg-white font-bold text-base text-[#8b1e3f] leading-relaxed focus:outline-none"></textarea>
+        </div>
+
+        <div class="bg-[#fff0f5] border-2 border-[#ff9ebb] rounded-xl p-3 text-xs text-[#8b1e3f] leading-relaxed">
+          <strong class="text-[#d62857] block mb-1">📱 iPhone 開啟教學（必睇！）：</strong>
+          下載 <code class="bg-white px-1 rounded border border-[#ff9ebb]">Kary_Date_Invitation.html</code> 傳畀佢後，iPhone 喺 WhatsApp 直接點開會係靜態預覽（掣撳唔到）。請叫佢撳右上角 <strong>「分享按鈕 <span class="inline-block border border-[#8b1e3f] px-1 rounded">↑</span>」→「儲存到檔案」</strong>，再喺 iPhone <strong>「檔案 (Files)」App</strong> 點開就 100% 順暢玩到！
+        </div>
+
+        <div class="pt-1 space-y-2.5">
+          <button id="download-html-btn" type="button" class="btn-pixel-yes w-full py-3 px-4 rounded-xl font-black text-center text-sm sm:text-base">
+            📥 下載獨立 HTML 檔案 (傳畀 Kary)
+          </button>
+
+          <button id="apply-settings-btn" type="button" class="btn-pixel-cream w-full py-2.5 px-4 rounded-xl font-black text-center text-xs sm:text-sm">
+            套用修改並返回 ✨
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ==================== 預設設定與應用程式狀態 ====================
+    const defaultConfig = {
+      "recipient": "Kary",
+      "sender": "Grapes",
+      "defaultDate": "2026-12-25",
+      "activities": [
+            "🕯️ 燭光晚餐",
+            "🎬 電影之夜",
+            "☕ 咖啡散步",
+            "🧺 野餐",
+            "🛼 滾軸溜冰",
+            "🎁 給我驚喜"
+      ],
+      "letter": "你讓每個平凡的日子都變得特別。\n愛你 \n唔好成日鬧交啦好冇，我哋體諒下對方\n同埋返工加油\n\n今天，還有往後的每一天，我都為你、也為我們慶祝。",
+      "hideGearByDefault": true
+};
+
+    const appState = {
+      recipient: defaultConfig.recipient,
+      sender: defaultConfig.sender,
+      defaultDate: defaultConfig.defaultDate,
+      activities: [...defaultConfig.activities],
+      letter: defaultConfig.letter,
+      selectedDate: defaultConfig.defaultDate,
+      selectedActivities: [],
+      customActivityText: "",
+      soundEnabled: true,
+      noDodgeCount: 0,
+      yesScale: 1
+    };
+
+    const dodgeMessages = [
+      "唔好啦...",
+      "真係唔考慮下？ 🥺",
+      "我會好乖㗎！",
+      "按唔到嘅～ 😝",
+      "快啲撳 YES 啦！"
+    ];
+
+    let typingTimer = null;
+    let isTypingDone = false;
+    let secretTapCount = 0;
+    let secretTapTimer = null;
+
+    // ==================== iOS Safari Web Audio 引擎與解鎖 ====================
+    let audioCtx = null;
+
+    function getAudioContext() {
+      if (!audioCtx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) audioCtx = new AudioCtx();
+      }
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+      return audioCtx;
+    }
+
+    // 首次觸控螢幕時自動解鎖 iPhone/iPad 音效
+    function unlockIOSAudio() {
+      const ctx = getAudioContext();
+      if (ctx) {
+        try {
+          const buffer = ctx.createBuffer(1, 1, 22050);
+          const source = ctx.createBufferSource();
+          source.buffer = buffer;
+          source.connect(ctx.destination);
+          source.start(0);
+        } catch (e) {}
+      }
+      document.removeEventListener("touchstart", unlockIOSAudio);
+      document.removeEventListener("pointerdown", unlockIOSAudio);
+    }
+
+    document.addEventListener("touchstart", unlockIOSAudio, { passive: true });
+    document.addEventListener("pointerdown", unlockIOSAudio, { passive: true });
+
+    function playTone(freq, duration = 0.09, type = "square", volume = 0.06, delay = 0) {
+      if (!appState.soundEnabled) return;
+      try {
+        const ctx = getAudioContext();
+        if (!ctx) return;
+        const now = ctx.currentTime + delay;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(volume, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + duration);
+      } catch (e) {}
+    }
+
+    function sfxClick() {
+      playTone(587.33, 0.06, "square", 0.05, 0);
+      playTone(880, 0.08, "square", 0.05, 0.04);
+    }
+
+    function sfxDodge() {
+      playTone(440, 0.06, "triangle", 0.07, 0);
+      playTone(280, 0.09, "triangle", 0.07, 0.05);
+    }
+
+    function sfxSuccess() {
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((n, i) => playTone(n, 0.13, "square", 0.065, i * 0.08));
+    }
+
+    function sfxTypeTick() {
+      playTone(720 + Math.random() * 140, 0.025, "sine", 0.025, 0);
+    }
+
+    // ==================== 初始化與事件綁定 ====================
+    document.addEventListener("DOMContentLoaded", () => {
+      if (defaultConfig.hideGearByDefault) {
+        document.getElementById("open-settings-btn").style.display = "none";
+      }
+
+      initBackgroundHearts();
+      bindAllEvents();
+      syncAllUI();
+    });
+
+    function bindAllEvents() {
+      // 音效開關
+      document.getElementById("sound-toggle-btn").addEventListener("click", () => {
+        appState.soundEnabled = !appState.soundEnabled;
+        document.getElementById("sound-icon").textContent = appState.soundEnabled ? "🔊" : "🔇";
+        document.getElementById("sound-label").textContent = appState.soundEnabled ? "音效: 開" : "音效: 關";
+        if (appState.soundEnabled) sfxClick();
+      });
+
+      // 秘密連點小貓 3 下喚出設定面板
+      document.getElementById("secret-cat-frame").addEventListener("click", () => {
+        secretTapCount++;
+        clearTimeout(secretTapTimer);
+        secretTapTimer = setTimeout(() => { secretTapCount = 0; }, 900);
+        if (secretTapCount >= 3) {
+          secretTapCount = 0;
+          document.getElementById("open-settings-btn").style.display = "flex";
+          openSettingsModal();
+        }
+      });
+
+      // 階段 1：YES 按鈕與逃跑 NO 按鈕
+      document.getElementById("yes-btn").addEventListener("click", () => {
+        sfxSuccess();
+        launchConfetti();
+        goToStep(2);
+      });
+
+      const noBtn = document.getElementById("no-btn");
+      noBtn.addEventListener("mouseenter", dodgeNoButton);
+      noBtn.addEventListener("touchstart", (e) => {
+        e.preventDefault();
+        dodgeNoButton();
+      }, { passive: false });
+      noBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        dodgeNoButton();
+      });
+
+      // 階段 2：日期選擇器與快捷按鈕
+      document.getElementById("date-picker").addEventListener("change", (e) => {
+        appState.selectedDate = e.target.value;
+      });
+
+      document.getElementById("quick-weekend-btn").addEventListener("click", () => {
+        sfxClick();
+        const now = new Date();
+        const day = now.getDay();
+        const diff = (6 - day + 7) % 7 || 7;
+        now.setDate(now.getDate() + diff);
+        const yyyy = now.getFullYear();
+        const mm = String(now.getMonth() + 1).padStart(2, "0");
+        const dd = String(now.getDate()).padStart(2, "0");
+        const val = `${yyyy}-${mm}-${dd}`;
+        document.getElementById("date-picker").value = val;
+        appState.selectedDate = val;
+      });
+
+      document.getElementById("quick-xmas-btn").addEventListener("click", () => {
+        sfxClick();
+        const val = "2026-12-25";
+        document.getElementById("date-picker").value = val;
+        appState.selectedDate = val;
+      });
+
+      document.getElementById("quick-valentine-btn").addEventListener("click", () => {
+        sfxClick();
+        const val = "2027-02-14";
+        document.getElementById("date-picker").value = val;
+        appState.selectedDate = val;
+      });
+
+      document.getElementById("confirm-date-btn").addEventListener("click", () => {
+        sfxClick();
+        const pickerVal = document.getElementById("date-picker").value;
+        appState.selectedDate = pickerVal || appState.defaultDate;
+        goToStep(3);
+      });
+
+      // 階段 3：自訂活動輸入框與確認按鈕
+      document.getElementById("custom-activity-input").addEventListener("input", updateConfirmActivityBtn);
+
+      document.getElementById("confirm-activity-btn").addEventListener("click", () => {
+        const customVal = document.getElementById("custom-activity-input").value.trim();
+        if (appState.selectedActivities.length === 0 && !customVal) return;
+        appState.customActivityText = customVal;
+        sfxClick();
+        goToStep(4);
+        startTypewriter();
+      });
+
+      // 階段 4：情書視窗互動
+      document.getElementById("letter-paper-box").addEventListener("click", skipTypewriter);
+      document.getElementById("letter-close-x-btn").addEventListener("click", () => {
+        if (!isTypingDone) {
+          skipTypewriter();
+        } else {
+          sfxSuccess();
+          launchConfetti();
+          renderFinalSummary();
+          goToStep(5);
+        }
+      });
+      document.getElementById("letter-down-arrow").addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (!isTypingDone) {
+          skipTypewriter();
+        } else {
+          sfxSuccess();
+          launchConfetti();
+          renderFinalSummary();
+          goToStep(5);
+        }
+      });
+      document.getElementById("accept-letter-btn").addEventListener("click", () => {
+        sfxSuccess();
+        launchConfetti();
+        renderFinalSummary();
+        goToStep(5);
+      });
+
+      // 階段 5：一鍵複製回覆與再玩一次
+      document.getElementById("copy-reply-btn").addEventListener("click", copyDateReply);
+      document.getElementById("replay-btn").addEventListener("click", resetApp);
+
+      // 設定面板事件
+      document.getElementById("open-settings-btn").addEventListener("click", openSettingsModal);
+      document.getElementById("close-settings-btn").addEventListener("click", closeSettingsModal);
+      document.getElementById("apply-settings-btn").addEventListener("click", () => {
+        sfxClick();
+        saveModalToState();
+        closeSettingsModal();
+        showToast("已更新內容 ✨");
+      });
+      document.getElementById("download-html-btn").addEventListener("click", downloadStandaloneHTML);
+    }
+
+    function initBackgroundHearts() {
+      const container = document.getElementById("bg-particles");
+      const icons = ["♥", "✦", "♡", "★"];
+      for (let i = 0; i < 16; i++) {
+        const el = document.createElement("div");
+        el.className = "bg-heart-particle";
+        el.textContent = icons[i % icons.length];
+        el.style.left = `${Math.random() * 96}%`;
+        el.style.fontSize = `${12 + Math.random() * 13}px`;
+        el.style.color = i % 2 === 0 ? "rgba(255, 253, 249, 0.8)" : "rgba(230, 57, 99, 0.42)";
+        el.style.animationDuration = `${7 + Math.random() * 8}s`;
+        el.style.animationDelay = `${-Math.random() * 10}s`;
+        container.appendChild(el);
+      }
+    }
+
+    function syncAllUI() {
+      document.title = `♥ For ${appState.recipient} — 專屬約會邀請 ♥`;
+      document.getElementById("invite-name-title").textContent = `${appState.recipient},`;
+      document.getElementById("date-picker").value = appState.selectedDate;
+      document.getElementById("letter-sender-display").textContent = `— ${appState.sender} ❤️`;
+      renderActivitiesGrid();
+    }
+
+    // ==================== 階段切換 ====================
+    function goToStep(stepNum) {
+      for (let i = 1; i <= 5; i++) {
+        const sec = document.getElementById(`step-${i}`);
+        if (i === stepNum) {
+          sec.style.display = "flex";
+          sec.classList.remove("stage-enter");
+          void sec.offsetWidth;
+          sec.classList.add("stage-enter");
+        } else {
+          sec.style.display = "none";
+        }
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    // ==================== 階段 1：調皮逃跑 No 按鈕 ====================
+    function dodgeNoButton() {
+      sfxDodge();
+      const arena = document.getElementById("proposal-arena");
+      const noBtn = document.getElementById("no-btn");
+      const yesBtn = document.getElementById("yes-btn");
+      const bubble = document.getElementById("cat-speech-bubble");
+
+      appState.noDodgeCount++;
+      bubble.textContent = dodgeMessages[(appState.noDodgeCount - 1) % dodgeMessages.length];
+
+      // YES 按鈕逐步變大
+      appState.yesScale = Math.min(appState.yesScale + 0.14, 1.85);
+      yesBtn.style.transform = `scale(${appState.yesScale})`;
+
+      // 計算安全範圍內隨機移動位置
+      const arenaRect = arena.getBoundingClientRect();
+      const btnW = noBtn.offsetWidth || 85;
+      const btnH = noBtn.offsetHeight || 44;
+
+      const maxX = Math.max(20, arenaRect.width - btnW - 12);
+      const maxY = Math.max(20, arenaRect.height - btnH - 12);
+
+      const randX = 6 + Math.random() * maxX;
+      const randY = 6 + Math.random() * maxY;
+
+      noBtn.style.position = "absolute";
+      noBtn.style.left = `${randX}px`;
+      noBtn.style.top = `${randY}px`;
+      noBtn.style.transition = "left 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), top 0.18s cubic-bezier(0.34, 1.56, 0.64, 1)";
+    }
+
+    // ==================== 階段 3：2x3 約會活動多選 ====================
+    function renderActivitiesGrid() {
+      const grid = document.getElementById("activities-grid");
+      grid.innerHTML = "";
+
+      appState.activities.forEach((act) => {
+        const isSelected = appState.selectedActivities.includes(act);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `btn-pixel-cream rounded-xl py-3.5 px-3 text-sm sm:text-base font-black flex items-center justify-center text-center leading-snug ${isSelected ? "selected" : ""}`;
+        btn.textContent = act;
+
+        btn.addEventListener("click", () => {
+          sfxClick();
+          const idx = appState.selectedActivities.indexOf(act);
+          if (idx > -1) {
+            appState.selectedActivities.splice(idx, 1);
+          } else {
+            appState.selectedActivities.push(act);
+          }
+          renderActivitiesGrid();
+          updateConfirmActivityBtn();
+        });
+
+        grid.appendChild(btn);
+      });
+    }
+
+    function updateConfirmActivityBtn() {
+      const btn = document.getElementById("confirm-activity-btn");
+      const customVal = document.getElementById("custom-activity-input").value.trim();
+      const hasChoice = appState.selectedActivities.length > 0 || customVal.length > 0;
+
+      if (hasChoice) {
+        btn.disabled = false;
+        btn.className = "btn-pixel-yes rounded-xl px-8 py-3 text-base sm:text-lg font-black transition-all";
+        btn.textContent = "就是這個 ✨";
+      } else {
+        btn.disabled = true;
+        btn.className = "btn-pixel-locked rounded-xl px-8 py-3 text-base sm:text-lg font-black transition-all";
+        btn.textContent = "就是這個 🔒";
+      }
+    }
+
+    // ==================== 階段 4：情書打字機特效 ====================
+    function startTypewriter() {
+      clearInterval(typingTimer);
+      isTypingDone = false;
+      const display = document.getElementById("love-letter-display");
+      display.textContent = "";
+      display.classList.add("typing-cursor");
+
+      const fullText = appState.letter;
+      let idx = 0;
+
+      typingTimer = setInterval(() => {
+        if (idx < fullText.length) {
+          display.textContent += fullText.charAt(idx);
+          if (idx % 3 === 0) sfxTypeTick();
+          idx++;
+        } else {
+          clearInterval(typingTimer);
+          isTypingDone = true;
+          display.classList.remove("typing-cursor");
+        }
+      }, 45);
+    }
+
+    function skipTypewriter() {
+      if (isTypingDone) return;
+      clearInterval(typingTimer);
+      const display = document.getElementById("love-letter-display");
+      display.textContent = appState.letter;
+      display.classList.remove("typing-cursor");
+      isTypingDone = true;
+    }
+
+    // ==================== 階段 5：最終約會通行證 ====================
+    function formatChineseDate(dateStr) {
+      if (!dateStr) return "隨時隨地";
+      const parts = dateStr.split("-");
+      if (parts.length !== 3) return dateStr;
+      const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+      const weekdays = ["週日", "週一", "週二", "週三", "週四", "週五", "週六"];
+      return `${parts[0]}年${Number(parts[1])}月${Number(parts[2])}日 (${weekdays[d.getDay()]})`;
+    }
+
+    function getAllChosenActivities() {
+      const list = [...appState.selectedActivities];
+      if (appState.customActivityText) {
+        list.push(`✨ ${appState.customActivityText}`);
+      }
+      return list.length > 0 ? list : ["🎁 甜蜜驚喜約會"];
+    }
+
+    function renderFinalSummary() {
+      document.getElementById("summary-couple-heading").textContent = `${appState.recipient} ❤️ ${appState.sender}`;
+      document.getElementById("summary-date").textContent = formatChineseDate(appState.selectedDate);
+
+      const container = document.getElementById("summary-activities");
+      container.innerHTML = "";
+      getAllChosenActivities().forEach((item) => {
+        const tag = document.createElement("span");
+        tag.className = "px-2.5 py-1 rounded-lg bg-[#e63963] text-white text-xs sm:text-sm font-bold border-2 border-[#8b1e3f]";
+        tag.textContent = item;
+        container.appendChild(tag);
+      });
+    }
+
+    // iOS Safari 雙重兼容剪貼簿複製
+    function copyDateReply() {
+      sfxClick();
+      const dateStr = formatChineseDate(appState.selectedDate);
+      const actsStr = getAllChosenActivities().join("、");
+      const msg = `💌 ${appState.recipient} 已接受 ${appState.sender} 嘅約會邀請啦！\n📅 日期：${dateStr}\n✨ 行程：${actsStr}\n🔒 已鎖定・不准反悔 ♥`;
+
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(msg).then(() => {
+          showToast(`已複製回覆！快貼上發送給 ${appState.sender} 吧 💕`);
+        }).catch(() => {
+          fallbackCopyText(msg);
+        });
+      } else {
+        fallbackCopyText(msg);
+      }
+    }
+
+    function fallbackCopyText(text) {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.setAttribute("readonly", "");
+      textarea.style.position = "fixed";
+      textarea.style.top = "0";
+      textarea.style.left = "0";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+
+      // iOS Safari 選取範圍兼容處理
+      const range = document.createRange();
+      range.selectNodeContents(textarea);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      textarea.setSelectionRange(0, 999999);
+
+      try {
+        document.execCommand("copy");
+        showToast(`已複製回覆！快貼上發送給 ${appState.sender} 吧 💕`);
+      } catch (e) {
+        showToast("請直接截圖傳給對方喔 📸");
+      }
+      document.body.removeChild(textarea);
+    }
+
+    function resetApp() {
+      sfxClick();
+      appState.noDodgeCount = 0;
+      appState.yesScale = 1;
+      appState.selectedActivities = [];
+      appState.customActivityText = "";
+
+      const yesBtn = document.getElementById("yes-btn");
+      yesBtn.style.transform = "scale(1)";
+
+      const noBtn = document.getElementById("no-btn");
+      noBtn.style.position = "static";
+      noBtn.style.left = "auto";
+      noBtn.style.top = "auto";
+
+      document.getElementById("cat-speech-bubble").textContent = "PLEASE 拜託嘛 ♡";
+      document.getElementById("custom-activity-input").value = "";
+      renderActivitiesGrid();
+      updateConfirmActivityBtn();
+      goToStep(1);
+    }
+
+    // ==================== 自訂設定與獨立檔案下載 ====================
+    function openSettingsModal() {
+      sfxClick();
+      document.getElementById("cfg-recipient").value = appState.recipient;
+      document.getElementById("cfg-sender").value = appState.sender;
+      document.getElementById("cfg-date").value = appState.selectedDate;
+      document.getElementById("cfg-letter").value = appState.letter;
+
+      const wrap = document.getElementById("cfg-activities-inputs");
+      wrap.innerHTML = "";
+      appState.activities.forEach((act, idx) => {
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.value = act;
+        inp.dataset.idx = idx;
+        inp.className = "cfg-act-field w-full px-2.5 py-1.5 rounded-lg border-2 border-[#8b1e3f] bg-white font-bold text-base text-[#8b1e3f] focus:outline-none";
+        wrap.appendChild(inp);
+      });
+
+      document.getElementById("settings-modal").style.display = "flex";
+    }
+
+    function closeSettingsModal() {
+      document.getElementById("settings-modal").style.display = "none";
+    }
+
+    function saveModalToState() {
+      appState.recipient = document.getElementById("cfg-recipient").value.trim() || defaultConfig.recipient;
+      appState.sender = document.getElementById("cfg-sender").value.trim() || defaultConfig.sender;
+      appState.defaultDate = document.getElementById("cfg-date").value || defaultConfig.defaultDate;
+      appState.selectedDate = appState.defaultDate;
+      appState.letter = document.getElementById("cfg-letter").value.trim() || defaultConfig.letter;
+
+      const fields = document.querySelectorAll(".cfg-act-field");
+      const updatedActs = [];
+      fields.forEach((f) => {
+        updatedActs.push(f.value.trim() || "✨ 特別行程");
+      });
+      if (updatedActs.length === 6) {
+        appState.activities = updatedActs;
+      }
+
+      appState.selectedActivities = [];
+      syncAllUI();
+      updateConfirmActivityBtn();
+    }
+
+    function downloadStandaloneHTML() {
+      sfxClick();
+      saveModalToState();
+
+      const exportedConfig = {
+        recipient: appState.recipient,
+        sender: appState.sender,
+        defaultDate: appState.defaultDate,
+        activities: appState.activities,
+        letter: appState.letter,
+        hideGearByDefault: true
+      };
+
+      const rawHtml = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
+      const updatedHtml = rawHtml.replace(
+        /const defaultConfig = \{[\s\S]*?\n    \};/,
+        `const defaultConfig = ${JSON.stringify(exportedConfig, null, 6)};`
+      );
+
+      const fileName = `${appState.recipient.replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, "_")}_Date_Invitation.html`;
+      const blob = new Blob([updatedHtml], { type: "text/html;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+
+      showToast(`已下載 ${fileName}！請記得叫 Kary 存落「檔案」App 開啟 📱💖`);
+    }
+
+    // ==================== Toast 與撒花動畫 ====================
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById("toast-banner");
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.style.display = "none";
+      }, 3400);
+    }
+
+    function launchConfetti() {
+      const canvas = document.getElementById("confetti-canvas");
+      const ctx = canvas.getContext("2d");
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+
+      const particles = [];
+      const colors = ["#e63963", "#ff9ebb", "#ffd166", "#fffdf9", "#ff5c8a"];
+      const glyphs = ["♥", "★", "✦", "♦"];
+
+      for (let i = 0; i < 75; i++) {
+        particles.push({
+          x: canvas.width / 2 + (Math.random() - 0.5) * 140,
+          y: canvas.height * 0.45,
+          vx: (Math.random() - 0.5) * 14,
+          vy: -Math.random() * 13 - 4,
+          g: 0.32,
+          size: 14 + Math.random() * 12,
+          color: colors[Math.floor(Math.random() * colors.length)],
+          glyph: glyphs[Math.floor(Math.random() * glyphs.length)],
+          rot: Math.random() * Math.PI * 2,
+          vRot: (Math.random() - 0.5) * 0.15,
+          alpha: 1
+        });
+      }
+
+      function tick() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        let alive = 0;
+        particles.forEach((p) => {
+          if (p.alpha <= 0) return;
+          alive++;
+          p.x += p.vx;
+          p.y += p.vy;
+          p.vy += p.g;
+          p.rot += p.vRot;
+          if (p.y > canvas.height * 0.72) p.alpha -= 0.025;
+
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, p.alpha);
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot);
+          ctx.font = `bold ${p.size}px sans-serif`;
+          ctx.fillStyle = p.color;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(p.glyph, 0, 0);
+          ctx.restore();
+        });
+
+        if (alive > 0) requestAnimationFrame(tick);
+        else ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+      tick();
+    }
+  </script>
+
+
+      <script>
+        (function() {
+          // The root element's background fills the whole page. As in CSS,
+          // the body's background is used when the root element has none.
+          function getPageBackgroundColor() {
+            var docStyle = window.getComputedStyle(document.documentElement);
+            var color = docStyle.backgroundColor;
+            if ((color === 'rgba(0, 0, 0, 0)' || color === 'transparent') &&
+                docStyle.backgroundImage === 'none' && document.body) {
+              color = window.getComputedStyle(document.body).backgroundColor;
+            }
+            return color || '';
+          }
+
+          var lastReportedColor = '';
+          function reportBackgroundColor() {
+            try {
+              var color = getPageBackgroundColor();
+              if (color === lastReportedColor) return;
+              lastReportedColor = color;
+              window.parent.postMessage({
+                type: 'ATARI_CODE_EMBED_BACKGROUND_COLOR',
+                backgroundColor: color
+              }, '*');
+            } catch (e) {}
+          }
+
+          // The page background usually changes through an attribute on html
+          // or body (for example a theme class), a style sheet in head, or the
+          // system color scheme.
+          if (typeof MutationObserver !== 'undefined') {
+            var observer = new MutationObserver(reportBackgroundColor);
+            observer.observe(document.documentElement, {attributes: true});
+            if (document.body) {
+              observer.observe(document.body, {attributes: true});
+            }
+            if (document.head) {
+              observer.observe(document.head, {
+                attributes: true,
+                childList: true,
+                subtree: true,
+                characterData: true
+              });
+            }
+          }
+          var colorSchemeQuery =
+              window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+          if (colorSchemeQuery && colorSchemeQuery.addEventListener) {
+            colorSchemeQuery.addEventListener('change', reportBackgroundColor);
+          }
+          window.addEventListener('load', reportBackgroundColor);
+          window.addEventListener('transitionend', reportBackgroundColor);
+          window.addEventListener('animationend', reportBackgroundColor);
+          reportBackgroundColor();
+        })();
+      </script>
+    </body></html>
